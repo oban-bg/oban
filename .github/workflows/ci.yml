@@ -29,7 +29,7 @@ jobs:
         include:
           - pair:
               elixir: "1.17"
-              otp: "25.3"
+              otp: "26.2"
               mysql: "8.4"
               postgres: "14.22-alpine"
           - pair:
