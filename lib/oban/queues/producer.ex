@@ -33,7 +33,7 @@ defmodule Oban.Queues.Producer do
 
   @spec shutdown(GenServer.server()) :: :ok
   def shutdown(producer) do
-    GenServer.call(producer, :shutdown)
+    GenServer.call(producer, :shutdown, :infinity)
   end
 
   # Callbacks
