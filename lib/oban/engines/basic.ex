@@ -179,6 +179,7 @@ defmodule Oban.Engines.Basic do
       |> or_where([j], j.state == "discarded" and j.discarded_at < ^time)
       |> where([j], not is_nil(j.queue))
       |> limit(^limit)
+      |> lock("FOR UPDATE SKIP LOCKED")
 
     query =
       Job
