@@ -8,6 +8,7 @@ defmodule Oban.Cron.ExpressionTest do
   describe "parse/1" do
     test "parsing expressions without raising an exception" do
       assert {:ok, _} = Expr.parse("* * * * *")
+      assert {:ok, _} = Expr.parse("0 9 * * MON-FRI\n")
       assert {:error, %ArgumentError{}} = Expr.parse("* * * *")
     end
   end

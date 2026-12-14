@@ -311,7 +311,7 @@ defmodule Oban.Cron.Expression do
   def parse("@reboot"), do: {:ok, %__MODULE__{input: "@reboot", reboot?: true}}
 
   def parse(input) when is_binary(input) do
-    case String.split(input, ~r/\s+/, trim: true, parts: 5) do
+    case input |> String.trim() |> String.split(~r/\s+/, parts: 5) do
       [mip, hrp, dap, mop, wdp] ->
         days = parse_field(dap, @day_range)
         months = mop |> trans_field(@mon_map) |> parse_field(@mon_range)
