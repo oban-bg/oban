@@ -158,6 +158,7 @@ defmodule Oban.Engines.Basic do
     query =
       Job
       |> join(:inner, [j], x in subquery(subquery), on: j.id == x.id)
+      |> where([j, _], j.state in ~w(scheduled retryable))
       |> select([j, x], %{id: j.id, queue: j.queue, state: x.state})
 
     {_count, staged} = Repo.update_all(conf, query, set: [state: "available"])
