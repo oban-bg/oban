@@ -184,6 +184,7 @@ defmodule Oban.Engines.Basic do
     query =
       Job
       |> join(:inner, [j], x in subquery(subquery), on: j.id == x.id)
+      |> where([j, _], j.state in ~w(completed cancelled discarded))
       |> select([_, x], map(x, [:id, :queue, :state]))
 
     {_count, pruned} = Repo.delete_all(conf, query)

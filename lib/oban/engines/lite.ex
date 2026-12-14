@@ -162,7 +162,12 @@ defmodule Oban.Engines.Lite do
     pruned = Repo.all(conf, select_query)
 
     if Enum.any?(pruned) do
-      Repo.delete_all(conf, where(Job, [j], j.id in ^Enum.map(pruned, & &1.id)))
+      delete_query =
+        Job
+        |> where([j], j.id in ^Enum.map(pruned, & &1.id))
+        |> where([j], j.state in ~w(completed cancelled discarded))
+
+      Repo.delete_all(conf, delete_query)
     end
 
     {:ok, pruned}
