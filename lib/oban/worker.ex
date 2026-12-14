@@ -364,7 +364,7 @@ defmodule Oban.Worker do
           | {:discard, reason :: term()}
           | {:ok, ignored :: term()}
           | {:error, reason :: term()}
-          | {:snooze, period :: Period.t()}
+          | {:snooze, period :: non_neg_integer() | Period.t()}
 
   @doc """
   Build a job changeset for this worker with optional overrides.
