@@ -117,6 +117,116 @@ Oban.Period.to_milliseconds({5, :minutes})
 #=> 300_000
 ```
 
+## v2.24.3 - 2026-12-14
+
+### Changes
+
+- [Oban] Require Elixir 1.17 and Erlang/OTP 26 or later
+
+  Elixir v1.15 no longer receives security updates, and dependencies including SQLite already
+  require v1.17. Erlang/OTP 25 is no longer maintained either, so the minimum versions were bumped
+  to Elixir v1.17 and OTP 26.
+
+### Enhancements
+
+- [Oban] Accept `scheduled_in` when updating jobs
+
+  Updating a job now accepts `scheduled_in` as a convenience for setting `scheduled_at` relative
+  to the current time.
+
+### Bug Fixes
+
+- [Basic] Prevent staging concurrently cancelled jobs
+
+  Staging selected due jobs in a subquery and updated them by id alone. When a `scheduled` or
+  `retryable` job was cancelled while staging was waiting on its row lock, the job was set back to
+  `available` and could run despite being cancelled.
+
+  The job's state is now checked again when it is updated, so jobs that changed state while
+  staging was in flight are left alone.
+
+- [Basic] Stabilize unique advisory lock keys across builds
+
+  The advisory lock key for unique inserts was hashed from a dynamic query. That dynamic includes
+  a compiled closure, the source file path, and line numbers, so nodes running different Oban
+  versions or built in different directories computed different keys for the same job.
+
+  The key is now hashed from the unique field values, keys, and states. Keys change once when
+  upgrading to this version, then remain stable across builds.
+
+- [Cron] Fix `next_at/last_at` across daylight saving changes
+
+  `Expression.next_at/2` and `last_at/2` kept the UTC offset of the input time, so a match on the
+  _other side_ of daylight savings came out an hour off. Matches now get the correct offset for
+  their date.
+
+- [Cron] Run fixed-hour cron once during fall back DST
+
+  Wall clock times are repeated twice when clocks fall back. Cron entries with a fixed hour would
+  match both times and enqueue duplicate jobs. Evaluation now matches standard cron behavior, and
+  fixed hour entries only run during the first pass.
+
+- [Cron] Ignore surrounding whitespace for cron expressions
+
+  Expressions read from an environment variable may end in a newline. When the final field was a
+  number or name, such as `"0 9 * * MON-FRI\n"`, parsing raised an `ArgumentError` rather than
+  returning an error tuple. Leading and trailing whitespace is now trimmed before parsing.
+
+- [Engine] Set `inserted_at` for jobs executed inline
+
+  Jobs executed with the `Inline` engine didn't have an `inserted_at` timestamp. According to the
+  typespec, the value should always be present and never `nil`. Now the timestamp is set for
+  parity with other engines.
+
+- [Oban] Only reschedule jobs when updating `scheduled_at`
+
+  Changing `scheduled_at` through `update_job` now only changes the state of jobs that are waiting
+  to run: `available` jobs become `scheduled` for a future time and `scheduled` jobs become
+  `available` for a past one.
+
+  Previously any job became `scheduled`, which could run an executing job a second time or revive
+  a completed, cancelled, or discarded job. Use `retry_job` to run a finished job again.
+
+- [Oban] Wait for locked jobs in `update_job`
+
+  Updating a job now waits for the row lock rather than failing immediately when another
+  transaction holds it. A missing job returns `{:error, :not_found}` instead of
+  `{:error, :locked_or_not_found}`.
+
+  The Lite engine reloads the job within the transaction, so changes apply to current values
+  rather than those of the job passed in.
+
+- [Pruner] Prevent pruning concurrently retried jobs
+
+  Pruning selected old jobs and then deleted them by id alone. When a `completed`, `cancelled`, or
+  `discarded` job was retried while pruning was in flight, the newly `available` job was deleted
+  anyway.
+
+  The job's state is now checked again when it is deleted in every engine, so jobs that were
+  retried during pruning are kept.
+
+- [Queues] Respect shutdown grace period for slow producers
+
+  When a queue's producer took more than 5s to acknowledge shutdown, e.g. when blocked by a slow
+  job fetch, running jobs were stopped immediately rather than being given the full
+  `shutdown_grace_period`.
+
+  The producer's response time is now rolled into the grace period.
+
+- [Registry] Include value-bearing via tuples in `Oban.Registry.via/3` spec
+
+- [Reindexer] Raise default reindexer timeout to one hour
+
+  The previous 15 second default cancelled any concurrent rebuild that took longer, leaving an
+  invalid index behind that was dropped and rebuilt again on the next run. On larger tables, the
+  reindex could never finish. The timeout now defaults to one hour.
+
+- [Worker] Allow 0 second snooze in worker result type
+
+  Returning `{:snooze, 0}` from `perform/1` is valid at runtime, but the `Oban.Worker.result()`
+  type only allowed positive periods after snooze began accepting period tuples. That caused
+  dialyzer to report a callback type mismatch for workers that snooze for zero seconds.
+
 ## v2.24.2 - 2026-10-14
 
 ### Enhancements
