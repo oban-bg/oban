@@ -31,18 +31,22 @@ defmodule Oban.Queues.Watchman do
 
   @impl GenServer
   def terminate(_reason, %State{} = state) do
+    deadline = System.monotonic_time(:millisecond) + state.shutdown
+
     # The producer may not exist, and we don't want to raise during shutdown.
-    :ok = Producer.shutdown(state.producer)
-    :ok = wait_for_drain(state)
+    :ok = Producer.shutdown(state.producer, state.shutdown)
+    :ok = wait_for_drain(state, deadline)
   catch
     :exit, _reason -> :ok
   end
 
-  defp wait_for_drain(%State{} = state) do
+  defp wait_for_drain(%State{} = state, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
     receive do
       {:drained, _queue} -> emit_shutdown(0, [], state)
     after
-      state.shutdown -> emit_shutdown(state.shutdown, orphaned(state), state)
+      remaining -> emit_shutdown(state.shutdown, orphaned(state), state)
     end
 
     :ok
