@@ -89,7 +89,16 @@ defmodule Oban.Cron.Expression do
   def now?(%__MODULE__{reboot?: true}, _datetime), do: true
 
   def now?(%__MODULE__{} = cron, datetime) do
-    matches?(cron, datetime) and datetime in run_times(cron, datetime)
+    datetime = truncate_minute(datetime)
+
+    run_times =
+      for wall_time <- wall_times(datetime),
+          matches?(cron, wall_time),
+          run_time <- run_times(cron, wall_time, datetime.time_zone),
+          DateTime.compare(run_time, datetime) == :eq,
+          do: run_time
+
+    run_times != []
   end
 
   defp matches?(cron, datetime) do
@@ -133,12 +142,31 @@ defmodule Oban.Cron.Expression do
     time =
       time
       |> DateTime.add(1, :minute)
-      |> DateTime.truncate(:second)
-      |> Map.put(:second, 0)
+      |> truncate_minute()
 
-    times = run_times(expr, match_at(expr, time, :next))
+    time
+    |> start_times(:next)
+    |> Enum.map(&run_at(expr, &1, time, :next))
+    |> Enum.min(DateTime)
+  end
 
-    Enum.find(times, &(not DateTime.before?(&1, time))) || next_at(expr, List.last(times))
+  defp run_at(expr, wall_time, time, dir) do
+    wall_time = match_at(expr, wall_time, dir)
+
+    case expr |> run_times(wall_time, time.time_zone) |> nearest(time, dir) do
+      nil -> run_at(expr, bump_minute(expr, wall_time, dir), time, dir)
+      run_time -> run_time
+    end
+  end
+
+  defp nearest(run_times, time, :next) do
+    Enum.find(run_times, &(not DateTime.before?(&1, time)))
+  end
+
+  defp nearest(run_times, time, :last) do
+    run_times
+    |> Enum.reverse()
+    |> Enum.find(&(not DateTime.after?(&1, time)))
   end
 
   defp match_at(expr, time, dir) do
@@ -264,26 +292,62 @@ defmodule Oban.Cron.Expression do
     time =
       time
       |> DateTime.add(-1, :minute)
-      |> DateTime.truncate(:second)
-      |> Map.put(:second, 0)
+      |> truncate_minute()
 
-    expr
-    |> run_times(match_at(expr, time, :last))
-    |> Enum.reverse()
-    |> Enum.find(&(not DateTime.after?(&1, time)))
+    time
+    |> start_times(:last)
+    |> Enum.map(&run_at(expr, &1, time, :last))
+    |> Enum.max(DateTime)
   end
 
-  defp run_times(expr, wall_time) do
-    date = DateTime.to_date(wall_time)
-    time = DateTime.to_time(wall_time)
+  # Every daylight saving rule lives here: a skipped wall time runs just after the gap for fixed
+  # hours and never otherwise, while a repeated one runs once for fixed hours and twice otherwise.
+  defp run_times(expr, wall_time, time_zone) do
     fixed_hour? = MapSet.size(expr.hours) < 24
 
-    case DateTime.new(date, time, wall_time.time_zone) do
+    case DateTime.from_naive(wall_time, time_zone) do
       {:ok, datetime} -> [datetime]
-      {:gap, _just_before, just_after} -> [just_after]
+      {:gap, _just_before, just_after} when fixed_hour? -> [just_after]
+      {:gap, _just_before, _just_after} -> []
       {:ambiguous, first, _second} when fixed_hour? -> [first]
       {:ambiguous, first, second} -> [first, second]
     end
+  end
+
+  # The wall times a datetime may be the run time for: its own, and any skipped just before it.
+  defp wall_times(datetime) do
+    wall_time = DateTime.to_naive(datetime)
+    skipped = div(offset(datetime) - offset(DateTime.add(datetime, -1, :minute)), 60)
+
+    for minutes <- 0..max(skipped, 0), do: NaiveDateTime.add(wall_time, -minutes, :minute)
+  end
+
+  # Scans follow the wall clock, which isn't the order of run times around a transition. Within a
+  # repeated hour, or just after a skipped one, the scan also starts from the other side of it.
+  defp start_times(time, dir) do
+    wall_time = DateTime.to_naive(time)
+
+    case {dir, DateTime.from_naive(wall_time, time.time_zone)} do
+      {:next, {:ok, _datetime}} ->
+        [List.last(wall_times(time))]
+
+      {:last, {:ok, _datetime}} ->
+        [wall_time]
+
+      {:next, {:ambiguous, first, second}} ->
+        [wall_time, NaiveDateTime.add(wall_time, offset(second) - offset(first))]
+
+      {:last, {:ambiguous, first, second}} ->
+        [wall_time, NaiveDateTime.add(wall_time, offset(first) - offset(second))]
+    end
+  end
+
+  defp offset(datetime), do: datetime.utc_offset + datetime.std_offset
+
+  defp truncate_minute(datetime) do
+    datetime
+    |> DateTime.truncate(:second)
+    |> Map.put(:second, 0)
   end
 
   defp day_of_week(datetime) do

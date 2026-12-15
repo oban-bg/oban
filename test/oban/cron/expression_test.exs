@@ -134,6 +134,17 @@ defmodule Oban.Cron.ExpressionTest do
       assert "30 * * * *" |> Expr.parse!() |> Expr.now?(first)
       assert "30 * * * *" |> Expr.parse!() |> Expr.now?(second)
     end
+
+    test "fixed hours within a skipped hour match just after it" do
+      before = DateTime.shift_zone!(~U[2026-03-08 07:59:00Z], "America/Chicago")
+      after_ = DateTime.shift_zone!(~U[2026-03-08 08:00:00Z], "America/Chicago")
+
+      refute "30 2 * * *" |> Expr.parse!() |> Expr.now?(before)
+      assert "30 2 * * *" |> Expr.parse!() |> Expr.now?(after_)
+      refute "30 2 * * *" |> Expr.parse!() |> Expr.now?(DateTime.add(after_, 1, :minute))
+
+      refute "30 * * * *" |> Expr.parse!() |> Expr.now?(after_)
+    end
   end
 
   describe "last_at/2" do
@@ -172,6 +183,8 @@ defmodule Oban.Cron.ExpressionTest do
       assert ~U[2026-10-25 00:30:00Z] == last_at_utc("30 * * * *", ~U[2026-10-25 00:40:00Z])
       assert ~U[2026-10-25 01:30:00Z] == last_at_utc("30 * * * *", ~U[2026-10-25 01:40:00Z])
       assert ~U[2026-03-29 01:00:00Z] == last_at_utc("30 1 * * *", ~U[2026-03-29 03:00:00Z])
+      assert ~U[2026-03-29 00:30:00Z] == last_at_utc("30 * * * *", ~U[2026-03-29 01:10:00Z])
+      assert ~U[2026-10-25 00:30:00Z] == last_at_utc("30 * * * *", ~U[2026-10-25 01:11:00Z])
     end
 
     test "calculating the last match for fixed hours within a repeated hour" do
@@ -182,6 +195,22 @@ defmodule Oban.Cron.ExpressionTest do
 
       assert ~U[2026-11-01 06:30:00Z] ==
                last_at_utc("30 1 * * *", ~U[2026-11-01 07:40:00Z], chicago)
+
+      assert ~U[2026-11-01 06:30:00Z] ==
+               last_at_utc("30 1 * * *", ~U[2026-11-01 07:11:00Z], chicago)
+    end
+
+    property "nothing runs between the last_at time and the given time" do
+      check all minutes <- minutes(),
+                hours <- hours(),
+                time <- transition_time() do
+        cron = Expr.parse!("#{minutes} #{hours} * * *")
+        last = Expr.last_at(cron, time)
+
+        assert Expr.now?(cron, last)
+        assert DateTime.before?(last, time)
+        refute cron |> Expr.next_at(last) |> DateTime.before?(time)
+      end
     end
 
     property "the last_at time is always in the past" do
@@ -229,6 +258,9 @@ defmodule Oban.Cron.ExpressionTest do
       assert ~U[2026-10-25 00:30:00Z] == next_at_utc("30 * * * *", ~U[2026-10-25 00:10:00Z])
       assert ~U[2026-10-25 01:30:00Z] == next_at_utc("30 * * * *", ~U[2026-10-25 01:10:00Z])
       assert ~U[2026-03-29 01:00:00Z] == next_at_utc("30 1 * * *", ~U[2026-03-29 00:10:00Z])
+      assert ~U[2026-03-29 01:30:00Z] == next_at_utc("30 * * * *", ~U[2026-03-29 00:40:00Z])
+      assert ~U[2026-10-25 01:30:00Z] == next_at_utc("30 * * * *", ~U[2026-10-25 00:40:00Z])
+      assert ~U[2026-03-29 01:00:00Z] == next_at_utc("30 1 * * *", ~U[2026-03-29 00:59:00Z])
     end
 
     test "calculating the next match for fixed hours within a repeated hour" do
@@ -242,6 +274,19 @@ defmodule Oban.Cron.ExpressionTest do
 
       assert ~U[2026-11-02 07:30:00Z] ==
                next_at_utc("30 1 * * *", ~U[2026-11-01 07:10:00Z], chicago)
+    end
+
+    property "nothing runs between the given time and the next_at time" do
+      check all minutes <- minutes(),
+                hours <- hours(),
+                time <- transition_time() do
+        cron = Expr.parse!("#{minutes} #{hours} * * *")
+        next = Expr.next_at(cron, time)
+
+        assert Expr.now?(cron, next)
+        assert DateTime.after?(next, time)
+        refute cron |> Expr.last_at(next) |> DateTime.after?(time)
+      end
     end
 
     property "the next_at time is always in the future" do
@@ -270,6 +315,24 @@ defmodule Oban.Cron.ExpressionTest do
     |> DateTime.shift_zone!(zone)
     |> fun.()
     |> DateTime.shift_zone!("Etc/UTC")
+  end
+
+  defp transition_time do
+    transitions = [
+      {"America/Chicago", ~U[2026-03-08 08:00:00Z]},
+      {"America/Chicago", ~U[2026-11-01 07:00:00Z]},
+      {"Europe/London", ~U[2026-03-29 01:00:00Z]},
+      {"Europe/London", ~U[2026-10-25 01:00:00Z]},
+      {"Australia/Lord_Howe", ~U[2026-04-04 15:00:00Z]},
+      {"Australia/Lord_Howe", ~U[2026-10-03 15:30:00Z]}
+    ]
+
+    gen all {zone, transition} <- member_of(transitions),
+            shift <- integer(-60..60) do
+      transition
+      |> DateTime.add(shift, :minute)
+      |> DateTime.shift_zone!(zone)
+    end
   end
 
   defp minutes, do: expression(0..59)
